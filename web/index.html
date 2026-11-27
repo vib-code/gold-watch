@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>金价观测台</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="grain" aria-hidden="true"></div>
+
+<main class="shell">
+  <header class="masthead">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <h1>金价观测台</h1>
+    </div>
+    <div class="live" id="live" data-state="waiting">
+      <span class="dot" aria-hidden="true"></span>
+      <span class="live-text" id="liveText">连接中</span>
+    </div>
+  </header>
+
+  <section class="hero" aria-labelledby="priceLabel">
+    <p class="eyebrow" id="priceLabel">沪金连续 · 人民币/克</p>
+    <div class="price-row">
+      <span class="currency">¥</span>
+      <span class="price" id="price" aria-live="off">—</span>
+      <span class="unit">元/克</span>
+    </div>
+    <div class="hero-meta">
+      <span class="delta" id="deltaLow" data-dir="up">
+        <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M6 1.5 10.5 8H1.5z"/></svg>
+        <span>距低点 <b id="deltaLowText">—</b></span>
+      </span>
+      <span class="delta" id="deltaHigh" data-dir="down">
+        <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M6 1.5 10.5 8H1.5z"/></svg>
+        <span>距高点 <b id="deltaHighText">—</b></span>
+      </span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span id="windowLabel">近 30 分钟区间</span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span id="tickTime" class="mono">—</span>
+    </div>
+    <p class="source-note" id="sourceNote" hidden></p>
+  </section>
+
+  <section class="chart-card" aria-labelledby="chartLabel">
+    <div class="chart-head">
+      <h2 id="chartLabel">今日走势</h2>
+      <div class="chart-legend">
+        <span><i class="swatch swatch-gold" aria-hidden="true"></i>人民币金价</span>
+        <span id="rangeText" class="mono"></span>
+      </div>
+    </div>
+    <canvas id="chart" height="220" role="img" aria-label="金价走势曲线"></canvas>
+    <div class="chart-foot">
+      <span id="pointCount" class="mono">— 个采样点</span>
+      <span class="hint">每 3 秒采集</span>
+    </div>
+  </section>
+
+  <section class="grid" aria-label="行情明细">
+    <article class="stat">
+      <h3>伦敦金现</h3>
+      <p class="value mono" id="xau">—</p>
+      <p class="sub"><span id="xauChg">—</span> 美元/盎司</p>
+    </article>
+    <article class="stat">
+      <h3>美元兑人民币</h3>
+      <p class="value mono" id="fx">—</p>
+      <p class="sub">在岸 USD/CNY</p>
+    </article>
+    <article class="stat">
+      <h3>折算金价</h3>
+      <p class="value mono" id="conv">—</p>
+      <p class="sub">国际金 × 汇率 ÷ 31.1035</p>
+    </article>
+    <article class="stat">
+      <h3>今日区间</h3>
+      <p class="value mono" id="dayRange">—</p>
+      <p class="sub">本文件内最高 / 最低</p>
+    </article>
+  </section>
+
+  <section class="alerts-card" aria-labelledby="alertsLabel">
+    <div class="section-head">
+      <h2 id="alertsLabel">波动提醒</h2>
+      <span class="pill" id="alertCount">0 次</span>
+    </div>
+    <ul class="alert-list" id="alertList">
+      <li class="empty">还没有触发过报警。阈值与窗口可在下方调整。</li>
+    </ul>
+  </section>
+
+  <section class="settings" aria-labelledby="settingsLabel">
+    <div class="section-head">
+      <h2 id="settingsLabel">报警设置</h2>
+      <button class="ghost" id="testBtn" type="button">试一下提醒</button>
+    </div>
+    <div class="field-row">
+      <label class="field">
+        <span>变动幅度</span>
+        <input id="thresholdAbs" type="number" min="0.5" max="100" step="0.5" inputmode="decimal" value="5">
+        <em>元/克</em>
+      </label>
+      <label class="field">
+        <span>观察窗口</span>
+        <input id="window" type="number" min="60" max="86400" step="60" inputmode="numeric" value="1800">
+        <em>秒</em>
+      </label>
+      <label class="field">
+        <span>最短间隔</span>
+        <input id="cooldown" type="number" min="30" max="7200" step="30" inputmode="numeric" value="300">
+        <em>秒</em>
+      </label>
+    </div>
+    <div class="toggles">
+      <label class="switch">
+        <input id="sound" type="checkbox" checked>
+        <span class="track" aria-hidden="true"><span class="knob"></span></span>
+        <span>声音提醒</span>
+      </label>
+      <label class="switch">
+        <input id="notify" type="checkbox" checked>
+        <span class="track" aria-hidden="true"><span class="knob"></span></span>
+        <span>系统通知</span>
+      </label>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <p class="mono" id="dataPath">数据目录 —</p>
+    <p class="hint">行情来源 新浪财经 · 仅供观察，不构成投资建议</p>
+  </footer>
+</main>
+
+<div class="overlay" id="overlay" role="alertdialog" aria-modal="true" aria-labelledby="overlayTitle" hidden>
+  <div class="overlay-card" id="overlayCard" data-dir="up">
+    <div class="overlay-top">
+      <span class="badge" id="overlayBadge">急涨</span>
+      <button class="close" id="overlayClose" type="button" aria-label="关闭提醒">
+        <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><path d="M1 1l12 12M13 1L1 13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <p class="overlay-pct mono" id="overlayPct">+0.00%</p>
+    <p class="overlay-sub" id="overlaySub">—</p>
+    <p class="overlay-window" id="overlayWindow">—</p>
+    <div class="overlay-foot">
+      <span class="pulse" aria-hidden="true"></span>
+      <span id="overlayTime">—</span>
+    </div>
+    <button class="overlay-dismiss" id="overlayDismiss" type="button">知道了</button>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

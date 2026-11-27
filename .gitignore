@@ -1,0 +1,15 @@
+# 运行时数据：不进版本库
+data/
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# 迁移前的原始文件
+data/legacy/
+
+# Python / macOS 杂项
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
