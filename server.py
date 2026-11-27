@@ -60,6 +60,20 @@ HEADERS = {
                   "(KHTML, like Gecko) Chrome/131.0 Safari/537.36",
 }
 
+# ── 境外部署备用源（2026-11-27 新加坡实测：新浪 hq.sinajs.cn 对境外 IP 一律 403）──
+EM_AU0 = ("https://push2.eastmoney.com/api/qt/stock/get?secid=113.aum"
+          "&fields=f43,f44,f45,f46,f57,f58,f60,f86,f169,f170"
+          "&ut=fa5fd1943c7b386f172d6893dbfba10b")
+EM_FX = ("https://push2.eastmoney.com/api/qt/stock/get?secid=133.USDCNH"
+         "&fields=f43,f57,f58,f86&ut=fa5fd1943c7b386f172d6893dbfba10b")
+TENCENT_XAU = "https://qt.gtimg.cn/q=hf_XAU"
+YAHOO_FX = "https://query1.finance.yahoo.com/v8/finance/chart/CNY=X?interval=1m&range=1d"
+YAHOO_GC = "https://query1.finance.yahoo.com/v8/finance/chart/GC=F?interval=1m&range=1d"
+GOLD_API = "https://api.gold-api.com/price/XAU"
+ER_API = "https://open.er-api.com/v6/latest/USD"
+SGE_AU = "https://www.sge.com.cn/graph/quotations?instid=Au99.99"
+EM_HEADERS = {"User-Agent": HEADERS["User-Agent"], "Referer": "https://quote.eastmoney.com/"}
+
 DEFAULT_CONFIG = {
     # 相对窗口极值的绝对价差（元/克）达到该值即报警
     "threshold_abs": 5.0,
@@ -264,13 +278,129 @@ def _ssl_context() -> ssl.SSLContext:
 SSL_CONTEXT = _ssl_context()
 
 
-def fetch_quotes() -> dict:
-    """返回 {'au0': {...}, 'xau': {...}, 'fx': {...}}，缺失的键表示该源没取到。"""
-    req = urllib.request.Request(SINA, headers=HEADERS)
-    with urllib.request.urlopen(req, timeout=8, context=SSL_CONTEXT) as resp:
-        raw = resp.read().decode("gbk", "replace")
+def _http_bytes(url: str, headers: dict, timeout: float = 8) -> bytes:
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout, context=SSL_CONTEXT) as resp:
+        return resp.read()
 
+
+def _jget(url: str, headers: dict | None = None, timeout: float = 8) -> dict:
+    return json.loads(_http_bytes(url, headers or EM_HEADERS, timeout).decode("utf-8", "replace"))
+
+
+_CACHE: dict[str, tuple] = {}
+_SINA_WARN_AT: list[float] = [0.0]
+
+
+def _cached(key: str, ttl: float, fn) -> dict | None:
+    """备用源做短缓存：3 秒一采不必每次把三家都打一遍。"""
+    hit = _CACHE.get(key)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    try:
+        val = fn()
+    except Exception as exc:  # noqa: BLE001
+        print("[warn] %s 失败：%r" % (key, exc))
+        return None
+    if val:
+        _CACHE[key] = (time.time(), val)
+    return val
+
+
+def _au0_em() -> dict | None:
+    d = _jget(EM_AU0).get("data") or {}
+    if not d.get("f43"):
+        return None
+    dt = datetime.fromtimestamp(int(d.get("f86") or 0))
+    return {"last": d["f43"] / 100.0, "date": dt.strftime("%Y-%m-%d"),
+            "time": dt.strftime("%H%M%S"), "src": "em"}
+
+
+def _au0_sge() -> dict | None:
+    """上海黄金交易所 Au99.99（现货，带 15 分钟延时；只作最后兜底）。"""
+    j = _jget(SGE_AU, {"User-Agent": HEADERS["User-Agent"]})
+    data = j.get("data") or []
+    price = _num(str(data[-1])) if data else None
+    if not price:
+        return None
+    dt = None
+    try:
+        dt = datetime.strptime((j.get("delaystr") or "").strip(), "%Y年%m月%d日 %H:%M:%S")
+    except ValueError:
+        pass
+    return {"last": price, "date": dt.strftime("%Y-%m-%d") if dt else "",
+            "time": dt.strftime("%H%M%S") if dt else "", "src": "sge"}
+
+
+def _xau_tx() -> dict | None:
+    raw = _http_bytes(TENCENT_XAU, {"User-Agent": HEADERS["User-Agent"]}).decode("gbk", "replace")
+    f = raw.split('="', 1)[1].rsplit('"', 1)[0].split(",") if '="' in raw else []
+    if len(f) <= 6:
+        return None
+    return {"last": _num(f[0]), "prev": _num(f[7]) if len(f) > 7 else None,
+            "time": f[6], "src": "tx"}
+
+
+def _xau_goldapi() -> dict | None:
+    j = _jget(GOLD_API, {"User-Agent": HEADERS["User-Agent"]})
+    price = _num(str(j.get("price")))
+    return {"last": price, "prev": None, "time": "", "src": "goldapi"} if price else None
+
+
+def _xau_yahoo() -> dict | None:
+    meta = _jget(YAHOO_GC, {"User-Agent": HEADERS["User-Agent"]})["chart"]["result"][0]["meta"]
+    price = _num(str(meta.get("regularMarketPrice")))
+    return {"last": price, "prev": _num(str(meta.get("chartPreviousClose"))), "time": "", "src": "yahoo:GC"} if price else None
+
+
+def _fx_yahoo() -> dict | None:
+    meta = _jget(YAHOO_FX, {"User-Agent": HEADERS["User-Agent"]})["chart"]["result"][0]["meta"]
+    rate = _num(str(meta.get("regularMarketPrice")))
+    return {"last": rate, "time": "", "src": "yahoo"} if rate else None
+
+
+def _fx_erapi() -> dict | None:
+    rate = _num(str((_jget(ER_API, {"User-Agent": HEADERS["User-Agent"]}).get("rates") or {}).get("CNY")))
+    return {"last": rate, "time": "", "src": "erapi"} if rate else None
+
+
+def _fx_em() -> dict | None:
+    d = _jget(EM_FX).get("data") or {}
+    return {"last": d["f43"] / 10000.0, "time": "", "src": "em:CNH"} if d.get("f43") else None
+
+
+def fetch_quotes_fallback() -> dict:
+    """新浪被境外 IP 拒绝（403）时的备用链，逐品种按序尝试：
+    沪金  东财 → 上金所Au99.99
+    伦敦金 腾讯 → gold-api.com → Yahoo GC=F
+    汇率  Yahoo → er-api.com → 东财 USDCNH
+    """
     out: dict[str, dict] = {}
+    for key, ttl, chain in (
+        ("au0", 2.0, (_au0_em, _au0_sge)),
+        ("xau", 2.0, (_xau_tx, _xau_goldapi, _xau_yahoo)),
+        ("fx", 30.0, (_fx_em, _fx_erapi, _fx_yahoo)),
+    ):
+        for fn in chain:
+            val = _cached("%s:%s" % (key, fn.__name__), ttl, fn)
+            if val:
+                out[key] = val
+                break
+    return out
+
+
+def fetch_quotes() -> dict:
+    """返回 {'au0': {...}, 'xau': {...}, 'fx': {...}}，缺失的键表示该源没取到。
+    先走新浪（境内）；任一键缺失时用东财/腾讯/Yahoo 补齐（境外 IP 访问新浪恒 403）。"""
+    out: dict[str, dict] = {}
+    try:
+        raw = _http_bytes(SINA, HEADERS).decode("gbk", "replace")
+    except Exception as exc:  # noqa: BLE001
+        if time.time() - _SINA_WARN_AT[0] > 600:      # 境外 IP 必然 403，每 10 分钟提示一次即可
+            print("[warn] 新浪行情失败（境外 IP 常见 403）：%r" % (exc,))
+            _SINA_WARN_AT[0] = time.time()
+        raw = ""
+
     for line in raw.splitlines():
         line = line.strip()
         if not line.startswith("var hq_str_"):
@@ -287,13 +417,18 @@ def fetch_quotes() -> dict:
                     "time": f[1],
                     "last": _num(f[8]),
                     "date": f[17] if len(f) > 17 else "",
+                    "src": "sina",
                 }
             elif key == "hf_XAU" and len(f) > 8:
-                out["xau"] = {"last": _num(f[0]), "prev": _num(f[7]), "time": f[6]}
+                out["xau"] = {"last": _num(f[0]), "prev": _num(f[7]), "time": f[6], "src": "sina"}
             elif key == "fx_susdcny" and len(f) > 8:
-                out["fx"] = {"last": _num(f[8]), "time": f[0]}
+                out["fx"] = {"last": _num(f[8]), "time": f[0], "src": "sina"}
         except (ValueError, IndexError):
             continue
+
+    if not all(k in out for k in ("au0", "xau", "fx")):
+        for k, v in fetch_quotes_fallback().items():
+            out.setdefault(k, v)
     return out
 
 
@@ -329,13 +464,16 @@ def build_tick(quotes: dict) -> dict | None:
         converted = round(xau["last"] * fx["last"] / OUNCE_IN_GRAMS, 3)
 
     # 沪金收盘后行情不再更新，改用伦敦金 × 汇率折算，页面才不会停在一个死数上
+    _pa = au0.get("src", "sina")
+    _px = xau.get("src", "sina")
+    _pf = fx.get("src", "sina")
     if au0.get("last") and age is not None and age <= STALE_SECONDS:
-        cny_gram, source = au0["last"], "sina:AU0"
+        cny_gram, source = au0["last"], "%s:AU0" % _pa
     elif converted:
         cny_gram = converted
-        source = "sina:XAU/USDCNY(收盘折算)" if au0.get("last") else "sina:XAU/USDCNY"
+        source = ("%s:XAU/%s(收盘折算)" % (_px, _pf)) if au0.get("last") else ("%s:XAU/%s" % (_px, _pf))
     elif au0.get("last"):
-        cny_gram, source = au0["last"], "sina:AU0(滞后)"
+        cny_gram, source = au0["last"], "%s:AU0(滞后)" % _pa
     else:
         return None
     if not cny_gram:

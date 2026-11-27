@@ -13,3 +13,6 @@ __pycache__/
 *.pyc
 .DS_Store
 .venv/
+# 站点密码（仅本机）
+.webpass
+.htpasswd*
